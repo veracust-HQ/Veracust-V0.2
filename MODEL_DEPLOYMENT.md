@@ -28,9 +28,11 @@ training-time waveform normalization or validation thresholds. Do not guess thes
    settings as required by your deployment.
 4. Set `ONNX_SYNTHETIC_CLASS_INDEX` to `0` or `1` only after checking the model's
    label mapping from its training/export configuration.
-5. Run `docker compose up --build`.
-6. Check `/health`. The neural model should report `ready_shadow_mode` once the model
-   and class mapping are available.
+5. Set `ONNX_PREPROCESSING_CONFIRMED=true` only after confirming the training-time
+   waveform preprocessing (including normalization) from the model's processor/config.
+6. Run `docker compose up --build`.
+7. Check `/health`. The neural model should report `ready_shadow_mode` only after the
+   model, class mapping, and preprocessing confirmation are all available.
 
 ## Hosted deployment
 
