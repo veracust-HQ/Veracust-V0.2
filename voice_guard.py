@@ -188,3 +188,142 @@ if __name__ == "__main__":
 
     engine = VeracustEngine()
     print(json.dumps(engine.verify(sys.argv[1]), indent=4))
+
+
+class HybridVeracustEngine(VeracustEngine):
+    """
+    Safe neural-shadow adapter.
+
+    The existing DSP decision remains authoritative until the model's class mapping
+    and score calibration have been verified on labelled audio. The ONNX output is
+    returned as separate telemetry and is never silently fused into the verdict.
+    """
+
+    def __init__(self):
+        super().__init__()
+        import os
+        from pathlib import Path
+
+        self.model_path = Path(
+            os.environ.get("ONNX_MODEL_PATH", "/models/deepfake_model_int8.onnx")
+        )
+        self.sample_rate = int(os.environ.get("ONNX_SAMPLE_RATE", "16000"))
+        raw_class_index = os.environ.get("ONNX_SYNTHETIC_CLASS_INDEX", "").strip()
+        try:
+            self.synthetic_class_index = int(raw_class_index) if raw_class_index else None
+        except ValueError:
+            self.synthetic_class_index = None
+        self.preprocessing_confirmed = (
+            os.environ.get("ONNX_PREPROCESSING_CONFIRMED", "false").lower() == "true"
+        )
+        self.session = None
+        self.input_name = None
+        self.neural_status = "model_not_found"
+        self.neural_error = (
+            "ONNX_SYNTHETIC_CLASS_INDEX must be 0 or 1."
+            if raw_class_index and self.synthetic_class_index not in (0, 1)
+            else None
+        )
+
+        if self.sample_rate != 16000:
+            self.neural_status = "unsupported_sample_rate_configuration"
+            self.neural_error = "This Wav2Vec2 export is configured for 16 kHz input."
+            return
+
+        if not self.model_path.is_file():
+            return
+
+        try:
+            import onnxruntime as ort
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = int(os.environ.get("ONNX_INTRA_OP_THREADS", "1"))
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            session = ort.InferenceSession(
+                str(self.model_path),
+                sess_options=options,
+                providers=["CPUExecutionProvider"],
+            )
+            inputs = session.get_inputs()
+            outputs = session.get_outputs()
+            if len(inputs) != 1:
+                raise ValueError(f"Expected one model input, found {len(inputs)}.")
+            if len(outputs) < 1:
+                raise ValueError("The ONNX model exposes no outputs.")
+            if inputs[0].type != "tensor(float)":
+                raise ValueError(f"Expected float32 input, found {inputs[0].type}.")
+            if len(inputs[0].shape) != 2:
+                raise ValueError(f"Expected [batch, sequence] input, found {inputs[0].shape}.")
+            if len(outputs[0].shape) != 2 or outputs[0].shape[-1] != 2:
+                raise ValueError(f"Expected two-class [batch, 2] logits, found {outputs[0].shape}.")
+            self.session = session
+            self.input_name = inputs[0].name
+            if self.synthetic_class_index not in (0, 1):
+                self.neural_status = "ready_class_mapping_required"
+            elif not self.preprocessing_confirmed:
+                self.neural_status = "ready_preprocessing_confirmation_required"
+            else:
+                self.neural_status = "ready_shadow_mode"
+        except Exception as exc:
+            self.neural_status = "load_error"
+            self.neural_error = str(exc)
+            self.session = None
+            self.input_name = None
+
+    def status(self) -> dict:
+        return {
+            "neural_status": self.neural_status,
+            "neural_model_available": self.session is not None,
+            "neural_class_mapping_configured": self.synthetic_class_index in (0, 1),
+            "neural_preprocessing_confirmed": self.preprocessing_confirmed,
+            "neural_decision_fusion": "disabled_pending_validation",
+        }
+
+    def _neural_probability(self, audio_path: str):
+        if (
+            self.session is None
+            or self.synthetic_class_index not in (0, 1)
+            or not self.preprocessing_confirmed
+        ):
+            return None, None
+        try:
+            import librosa
+            import numpy as np
+
+            # Wav2Vec2 expects a mono waveform at 16 kHz. Do not peak-normalize:
+            # preserve the decoded waveform scale used by the feature extractor.
+            y, sr = librosa.load(audio_path, sr=self.sample_rate, mono=True)
+            if sr != self.sample_rate or y.size < int(0.25 * self.sample_rate):
+                return None, "audio_too_short_or_invalid_sample_rate"
+            # Bound transformer memory use for unusually long uploads.
+            max_samples = self.sample_rate * 30
+            if y.size > max_samples:
+                return None, "audio_exceeds_30_second_neural_window"
+            values = np.asarray(y, dtype=np.float32)[None, :]
+            outputs = self.session.run(None, {self.input_name: values})
+            logits = np.asarray(outputs[0], dtype=np.float64).reshape(-1)
+            if logits.size != 2 or not np.all(np.isfinite(logits)):
+                return None, "unexpected_or_non_finite_model_output"
+            logits -= np.max(logits)
+            probabilities = np.exp(logits)
+            probabilities /= np.sum(probabilities)
+            return float(probabilities[self.synthetic_class_index]), None
+        except Exception as exc:
+            return None, f"neural_inference_error: {exc}"
+
+    def verify(self, audio_path: str) -> dict:
+        result = super().verify(audio_path)
+        if result.get("verdict") == "ERROR":
+            result["neural_telemetry"] = {"status": self.neural_status}
+            return result
+
+        probability, error = self._neural_probability(audio_path)
+        result["neural_telemetry"] = {
+            "status": self.neural_status,
+            "synthetic_probability": (
+                round(probability, 6) if probability is not None else None
+            ),
+            "error": error or self.neural_error,
+            "decision_role": "shadow_only_not_used_for_verdict",
+        }
+        result["engine_mode"] = "dsp_with_neural_shadow"
+        return result

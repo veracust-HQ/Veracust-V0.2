@@ -10,6 +10,9 @@ services:
       - .env
     ports:
       - "8000:8000"
+    # Keep private model weights outside Git and mount them read-only.
+    volumes:
+      - ./models:/models:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=512m
