@@ -209,11 +209,21 @@ class HybridVeracustEngine(VeracustEngine):
         )
         self.sample_rate = int(os.environ.get("ONNX_SAMPLE_RATE", "16000"))
         raw_class_index = os.environ.get("ONNX_SYNTHETIC_CLASS_INDEX", "").strip()
-        self.synthetic_class_index = int(raw_class_index) if raw_class_index else None
+        try:
+            self.synthetic_class_index = int(raw_class_index) if raw_class_index else None
+        except ValueError:
+            self.synthetic_class_index = None
+        self.preprocessing_confirmed = (
+            os.environ.get("ONNX_PREPROCESSING_CONFIRMED", "false").lower() == "true"
+        )
         self.session = None
         self.input_name = None
         self.neural_status = "model_not_found"
-        self.neural_error = None
+        self.neural_error = (
+            "ONNX_SYNTHETIC_CLASS_INDEX must be 0 or 1."
+            if raw_class_index and self.synthetic_class_index not in (0, 1)
+            else None
+        )
 
         if self.sample_rate != 16000:
             self.neural_status = "unsupported_sample_rate_configuration"
@@ -247,10 +257,12 @@ class HybridVeracustEngine(VeracustEngine):
                 raise ValueError(f"Expected two-class [batch, 2] logits, found {outputs[0].shape}.")
             self.session = session
             self.input_name = inputs[0].name
-            self.neural_status = (
-                "ready_shadow_mode" if self.synthetic_class_index in (0, 1)
-                else "ready_class_mapping_required"
-            )
+            if self.synthetic_class_index not in (0, 1):
+                self.neural_status = "ready_class_mapping_required"
+            elif not self.preprocessing_confirmed:
+                self.neural_status = "ready_preprocessing_confirmation_required"
+            else:
+                self.neural_status = "ready_shadow_mode"
         except Exception as exc:
             self.neural_status = "load_error"
             self.neural_error = str(exc)
@@ -262,11 +274,16 @@ class HybridVeracustEngine(VeracustEngine):
             "neural_status": self.neural_status,
             "neural_model_available": self.session is not None,
             "neural_class_mapping_configured": self.synthetic_class_index in (0, 1),
+            "neural_preprocessing_confirmed": self.preprocessing_confirmed,
             "neural_decision_fusion": "disabled_pending_validation",
         }
 
     def _neural_probability(self, audio_path: str):
-        if self.session is None or self.synthetic_class_index not in (0, 1):
+        if (
+            self.session is None
+            or self.synthetic_class_index not in (0, 1)
+            or not self.preprocessing_confirmed
+        ):
             return None, None
         try:
             import librosa
