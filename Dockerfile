@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-WORKDIR /app
+WORKDIR /app\n\n# The ONNX model is mounted at runtime; do not bake private model weights into the image.\nENV ONNX_MODEL_PATH=/models/deepfake_model_int8.onnx
 
 # Runtime libraries for audio decoding and scientific Python packages.
 RUN apt-get update && apt-get install -y --no-install-recommends \
