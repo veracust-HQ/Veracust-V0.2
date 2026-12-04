@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 import httpx
-from voice_guard import VeracustEngine
+from voice_guard import HybridVeracustEngine
 from enterprise_billing import router as enterprise_billing_router
 from uuid import uuid4
 
@@ -36,7 +36,7 @@ app.add_middleware(
 
 app.include_router(enterprise_billing_router)
 
-guard = VeracustEngine()
+guard = HybridVeracustEngine()
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".webm"}
 
