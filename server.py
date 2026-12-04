@@ -147,6 +147,12 @@ def home():
         "account_auth": "supabase"
     }
 
+ 
+@app.get("/health")
+def health():
+    # Do not expose model filesystem paths or credentials.
+    return {"status": "ok", "engine": "VERACUST-Hybrid-v4.1", **guard.status()}
+
 
 @app.get("/v1/stats", summary="View Your Veracust Evaluation Activity")
 async def get_stats(request: Request, credentials: HTTPAuthorizationCredentials = Depends(security_scheme)):
