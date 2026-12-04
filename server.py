@@ -142,7 +142,7 @@ async def event_count(user, event_type):
 def home():
     return {
         "status": "online",
-        "engine": "VERACUST-Core-v3.0",
+        "engine": "VERACUST-Hybrid-v4.1",
         "audio_retention": "not_intentionally_retained",
         "account_auth": "supabase"
     }
